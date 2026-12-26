@@ -1,0 +1,75 @@
+<p>We put <a href="https://pickupofficer.ai/">Chief Pickup Officer</a>, our AI voice agent that answers business phones, through a benchmark in which an AI caller phones it with a real task, and automated checks and AI judges score the call. It put numbers on one fault we already knew from our own calls and exposed two we had not noticed. Here is each one: what the caller experienced, which measure showed it, what caused it and what we changed.</p>
+<p>The method is described in the previous post, <a href="https://blog.creativecaptains.com/voice-agent-benchmark/">How the voice agent benchmark works</a>.</p>
+<h2>Case 1: The agent talked over callers</h2>
+<h3>What the caller experienced</h3>
+<p>The caller is asked for a confirmation number and starts to answer. Every time they pause for breath, the agent cuts in. The caller is saying one sentence; the agent hears three fragments and answers each of them.</p>
+<!--kg-card-begin: html-->
+<table style="border-collapse:collapse;width:100%;font-size:0.9em;line-height:1.45;border-left:3px solid rgba(127,127,127,.5)">
+<tbody>
+<tr><td style="padding:6px 14px 6px 16px;vertical-align:top;white-space:nowrap;font-weight:700">Agent</td><td style="padding:6px 0;vertical-align:top">Could you please provide your confirmation number and last name so I can look up your booking?</td></tr>
+<tr><td style="padding:6px 14px 6px 16px;vertical-align:top;white-space:nowrap;font-weight:700">Caller</td><td style="padding:6px 0;vertical-align:top">Yeah, confirmation code is <em style="opacity:.7;white-space:nowrap">(cut off)</em></td></tr>
+<tr><td style="padding:6px 14px 6px 16px;vertical-align:top;white-space:nowrap;font-weight:700">Agent</td><td style="padding:6px 0;vertical-align:top">It looks like the confirmation number didn't come through. Could you please share your six-character confirmation code again?</td></tr>
+<tr><td style="padding:6px 14px 6px 16px;vertical-align:top;white-space:nowrap;font-weight:700">Caller</td><td style="padding:6px 0;vertical-align:top">six, V, O, R <em style="opacity:.7;white-space:nowrap">(cut off)</em></td></tr>
+<tr><td style="padding:6px 14px 6px 16px;vertical-align:top;white-space:nowrap;font-weight:700">Agent</td><td style="padding:6px 0;vertical-align:top">Got it, your confirmation number is SVOR… did you mean S-V-O-R followed by two more characters?</td></tr>
+<tr><td style="padding:6px 14px 6px 16px;vertical-align:top;white-space:nowrap;font-weight:700">Caller</td><td style="padding:6px 0;vertical-align:top">J, U, and my last name is Thompson.</td></tr>
+</tbody>
+</table>
+<!--kg-card-end: html-->
+<p><em>From a benchmark call on the old build. The caller is the benchmark's simulated customer. It took nine more exchanges to get the code across, and the agent still had it wrong.</em></p>
+<h3>Which measure showed it</h3>
+<p>Turn-taking. It needs no judge: the benchmark takes the timestamps of both audio tracks and checks, for every exchange, whether the agent started speaking at the right moment, too early or too late. It also counts each time the agent's speech overlaps the caller's and for how long.</p>
+<figure><img src="{{turn-taking}}" alt="Before and after the fix. Replies that started at the right moment: 27% before, 83% after. Exchanges in which the agent talked over the caller: 64% before, 3% after. Turn-taking score, pass mark 0.80: 0.35 before, 0.80 after."><figcaption>Same two airline scenarios and the same language model on both builds. Before: 3 calls, 22 exchanges, 24 separate talk-overs averaging about 4 seconds each. After: 4 calls, 29 exchanges, 1 talk-over. A small sample, but the gap is not subtle.</figcaption></figure>
+<h3>What caused it</h3>
+<p>The agent decided the caller had finished after 300 milliseconds of silence. People pause longer than that in the middle of a sentence, and much longer when reading a code off a screen. And once the agent had started a reply, nothing could stop it, so a caller who tried to correct it was simply talked over.</p>
+<h3>What we changed</h3>
+<p>We replaced the silence timer with a speech model that judges the end of a turn from what was said as well as from the pause, so "my confirmation code is" is recognised as unfinished. We added barge-in: when the caller starts speaking, the agent stops, and remembers only the part of its reply the caller heard. Short acknowledgements such as "uh-huh" no longer count as interruptions. And if the caller adds something while the agent is still preparing an answer, it drops that answer and replies once to the whole thing.</p>
+<h2>Case 2: The agent misheard confirmation codes</h2>
+<h3>What the caller experienced</h3>
+<p>With the interruptions gone, the caller could say the whole code in one go: "six, V, O, R, J, U". The agent looked up <code>SVORJU</code>, was told no such booking exists, tried the same code again, and the call went nowhere. The real code was <code>6VORJU</code>.</p>
+<h3>Which measures showed it</h3>
+<p>Two of them, pointing at the same moment in the call. The authentication check, a plain code check of whether the booking lookup ever succeeded, failed. And the faithfulness judge, which reads the transcript next to the tool log, flagged the lookup as an invented parameter: the caller said "six" and the agent sent the letter S. The judge quotes its evidence, so we did not have to listen to the recording to find the cause.</p>
+<h3>What caused it</h3>
+<p>The speech recogniser was right. It wrote down "six v o r j u", exactly what was said. The language model then had to turn those words into a code, and guessed that "six" was a letter. No amount of prompt wording makes that guess reliable.</p>
+<h3>What we changed</h3>
+<p>We took the guess away from the model. A small piece of ordinary code now recognises spelled-out sequences in what the caller said, including number words and forms like "V as in Victor", and hands the model the assembled code next to the original words. It is deterministic and covered by unit tests.</p>
+<!--kg-card-begin: html-->
+<div style="overflow-x:auto">
+<table style="border-collapse:collapse;width:100%;min-width:480px;font-size:0.9em;line-height:1.45">
+<thead><tr><th style="text-align:left;padding:10px 12px;border-bottom:2px solid currentColor">Build</th><th style="text-align:left;padding:10px 12px;border-bottom:2px solid currentColor">Calls where the booking was found</th></tr></thead>
+<tbody>
+<tr><td style="padding:10px 12px;border-bottom:1px solid rgba(127,127,127,.3);vertical-align:top">Original</td><td style="padding:10px 12px;border-bottom:1px solid rgba(127,127,127,.3);vertical-align:top">0 of 3</td></tr>
+<tr><td style="padding:10px 12px;border-bottom:1px solid rgba(127,127,127,.3);vertical-align:top">After the turn-taking fix</td><td style="padding:10px 12px;border-bottom:1px solid rgba(127,127,127,.3);vertical-align:top">1 of 2</td></tr>
+<tr><td style="padding:10px 12px;border-bottom:1px solid rgba(127,127,127,.3);vertical-align:top">After the spelling fix, same two scenarios</td><td style="padding:10px 12px;border-bottom:1px solid rgba(127,127,127,.3);vertical-align:top">2 of 2</td></tr>
+<tr><td style="padding:10px 12px;vertical-align:top">All 37 calls on the fixed build, ten scenarios, several language models</td><td style="padding:10px 12px;vertical-align:top">36 of 37</td></tr>
+</tbody>
+</table>
+</div>
+<!--kg-card-end: html-->
+<h2>Case 3: The agent read out figures that were not in the data</h2>
+<h3>What the caller experienced</h3>
+<p>A caller asks to move a flight and to keep the extra cost under 120 dollars. A suitable flight exists. The agent says nothing fits the budget and quotes a price that appears nowhere in the search results. In another call it tells a caller that a 1:00 PM departure is not "before 2:00 PM".</p>
+<h3>Which measures showed it</h3>
+<p>Task completion failed, because the booking system ended in the wrong state: the benchmark compares the final database with the one a correct agent would leave behind. The faithfulness judge explained why, flagging "misrepresenting a tool result" and quoting the fare the agent spoke next to the fare the tool returned.</p>
+<h3>What we tried, and what it told us</h3>
+<p>We added an explicit instruction to check every option against the caller's limit before answering. It changed which flight the agent picked and did not make the numbers reliable. We then ran the same scenarios with other language models, including with step-by-step reasoning switched on. Reasoning made replies twice as slow without removing the errors. A larger model stated every figure correctly but took nearly twice as long to answer.</p>
+<p>So this one is not fixed. It is a property of the language model, and the benchmark has turned a vague worry into a measured trade-off between accuracy and response time. That is the work in front of us now.</p>
+<h2>Where each fault stands</h2>
+<!--kg-card-begin: html-->
+<div style="overflow-x:auto">
+<table style="border-collapse:collapse;width:100%;min-width:620px;font-size:0.9em;line-height:1.45">
+<thead><tr><th style="text-align:left;padding:10px 12px;border-bottom:2px solid currentColor">Fault</th><th style="text-align:left;padding:10px 12px;border-bottom:2px solid currentColor">Exposed by</th><th style="text-align:left;padding:10px 12px;border-bottom:2px solid currentColor">Fix</th><th style="text-align:left;padding:10px 12px;border-bottom:2px solid currentColor">Status</th></tr></thead>
+<tbody>
+<tr><td style="padding:10px 12px;border-bottom:1px solid rgba(127,127,127,.3);vertical-align:top">Talking over callers</td><td style="padding:10px 12px;border-bottom:1px solid rgba(127,127,127,.3);vertical-align:top">Turn-taking</td><td style="padding:10px 12px;border-bottom:1px solid rgba(127,127,127,.3);vertical-align:top">End-of-turn detection, barge-in</td><td style="padding:10px 12px;border-bottom:1px solid rgba(127,127,127,.3);vertical-align:top"><strong>Fixed</strong></td></tr>
+<tr><td style="padding:10px 12px;border-bottom:1px solid rgba(127,127,127,.3);vertical-align:top">Misheard spelled codes</td><td style="padding:10px 12px;border-bottom:1px solid rgba(127,127,127,.3);vertical-align:top">Authentication check, faithfulness judge</td><td style="padding:10px 12px;border-bottom:1px solid rgba(127,127,127,.3);vertical-align:top">Deterministic spelling reader</td><td style="padding:10px 12px;border-bottom:1px solid rgba(127,127,127,.3);vertical-align:top"><strong>Fixed</strong></td></tr>
+<tr><td style="padding:10px 12px;border-bottom:1px solid rgba(127,127,127,.3);vertical-align:top">Wrong figures read to callers</td><td style="padding:10px 12px;border-bottom:1px solid rgba(127,127,127,.3);vertical-align:top">Task completion, faithfulness judge</td><td style="padding:10px 12px;border-bottom:1px solid rgba(127,127,127,.3);vertical-align:top">Prompt rule did not hold; model choice under test</td><td style="padding:10px 12px;border-bottom:1px solid rgba(127,127,127,.3);vertical-align:top">Open</td></tr>
+<tr><td style="padding:10px 12px;vertical-align:top">Long lists read aloud in one breath</td><td style="padding:10px 12px;vertical-align:top">Call recordings: a 27-second reply, after which the caller asked for a repeat</td><td style="padding:10px 12px;vertical-align:top">None yet</td><td style="padding:10px 12px;vertical-align:top">Open</td></tr>
+</tbody>
+</table>
+</div>
+<!--kg-card-end: html-->
+<h2>What we took from it</h2>
+<p><strong>Faults hide behind each other.</strong> We could not see the misheard code until the interruptions were gone, because the caller never got far enough to say it in one piece.</p>
+<p><strong>A score is only useful with its evidence.</strong> "Faithfulness: fail" would have told us little. The judge's quoted line, the caller's words next to the agent's tool call, told us where to look.</p>
+<p><strong>Fix with code where code can do the job.</strong> The two faults we closed were closed outside the language model, in turn detection and in a spelling reader. The one still open is the one that depends on the model getting it right.</p>
+<hr>
+<p><em>The benchmark is <a href="https://github.com/ServiceNow/eva">EVA</a>, an open-source framework for evaluating voice agents published by ServiceNow. All callers in these tests are simulated; no customer calls were used. Figures come from small runs on two to ten airline scenarios and show the size of each effect, not a final score.</em></p>
